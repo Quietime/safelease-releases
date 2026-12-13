@@ -210,7 +210,7 @@ def promote(apk):
     if old_name != name and (ROOT / "app" / old_name).exists():
         (ROOT / "app" / old_name).unlink()
     new = dict(old, versionCode=c["versionCode"], versionName=c["versionName"], size=len(blob), sha256=digest,
-               downloadUrl=f"https://github.com/Quietime/safelease-releases/releases/download/v{c['versionName']}/{name}",
+               downloadUrl=f"https://quietime.github.io/safelease-releases/app/{name}",
                releaseNotes=c["releaseNotes"])
     upd_path.write_text(json.dumps(new, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (ROOT / "app/SHA256SUMS.txt").write_text(f"{digest}  {name}\n", encoding="utf-8")
@@ -225,6 +225,11 @@ def promote(apk):
     if digest not in page or f"Version {c['versionName']}" not in page:
         sys.exit("index.html was not updated with the new version and SHA-256")
     (ROOT / "index.html").write_text(page, encoding="utf-8")
+    readme = ROOT / "README.md"
+    if readme.exists():
+        text = readme.read_text(encoding="utf-8")
+        text = text.replace(f"Android {old['versionName']}]", f"Android {c['versionName']}]").replace(old_name, name)
+        readme.write_text(text, encoding="utf-8")
     print(f"promoted {name} · {len(blob)} bytes · sha256 {digest}")
     print("next: python3 tools/verify_release.py --previous <the previously released APK>, then merge to main")
 
