@@ -29,7 +29,8 @@ p.on('pageerror', e => errors.push(e.message));
 p.on('response', r => { if (r.status() === 404) errors.push('404 ' + r.url()); });
 const shot = async name => { if (!shots) return; mkdirSync(shots, { recursive: true }); await p.waitForTimeout(300); await p.screenshot({ path: join(shots, name + '.png'), fullPage: true }); };
 const fits = async label => { for (const w of [360, 393, 768]) { await p.setViewportSize({ width: w, height: 852 }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${label} overflows at ${w}px`); } await p.setViewportSize({ width: 393, height: 852 }); };
-const contrast = async label => { const r = await p.evaluate(contrastAudit); assert.deepEqual(r.failures, [], `${label} contrast failures`); return r.count; };
+// Let colour transitions (buttons fade over .15s) settle so the audit reads final colours.
+const contrast = async label => { await p.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))); const r = await p.evaluate(contrastAudit); assert.deepEqual(r.failures, [], `${label} contrast failures`); return r.count; };
 const progress = () => p.evaluate(() => { const s = document.querySelector('.lease-progress'); return s && { count: s.querySelector('.lp-count').textContent, title: s.querySelector('h2').textContent, target: s.querySelector('[data-step-target]')?.dataset.stepTarget || null }; });
 const language = async target => { if (await p.locator('html').getAttribute('lang') !== target) { await p.locator('#language').click(); await p.waitForFunction(() => !document.querySelector('#language').disabled); } };
 const home = async () => { await p.locator('#app [data-act="home"]').first().click(); await p.waitForTimeout(400); };
