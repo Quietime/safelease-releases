@@ -18,10 +18,69 @@ export function leaseMonths(start,end){const s=new Date(start+'T00:00:00Z'),e=ne
 export function validLink(v){try{return ['http:','https:'].includes(new URL(v).protocol)}catch{return false}}
 export function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 export const defaultState=()=>({lang:'en',demo:false,name:'',email:'',school:'',lease:null,rooms:[{name:'Bedroom',zh:'卧室',required:6},{name:'Bathroom',zh:'浴室',required:5},{name:'Kitchen',zh:'厨房',required:5},{name:'Living room',zh:'客厅',required:7}],record:{status:'draft',started:null,confirmed:null},checks:[],reminders:true,notificationsRead:false,renewal:0,refundReceived:false,template:0,letters:{},reviewDrafts:[]});
-let db;
-export async function database(){if(db)return db;db=await new Promise((resolve,reject)=>{const req=indexedDB.open('safelease-photos',1);req.onupgradeneeded=()=>req.result.createObjectStore('photos',{keyPath:'id'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});return db}
-export async function photoStore(action,value){const d=await database();return new Promise((resolve,reject)=>{const tx=d.transaction('photos',action==='getAll'?'readonly':'readwrite'),s=tx.objectStore('photos');let req=action==='getAll'?s.getAll():action==='clear'?s.clear():s.put(value);tx.oncomplete=()=>resolve(req.result);tx.onerror=()=>reject(tx.error)})}
+
+// Share the in-flight open as well as the live database across concurrent saves.
+let connection;
+export function database() {
+  if (connection) return connection;
+  const pending = new Promise((resolve, reject) => {
+    const request = indexedDB.open('safelease-photos', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('photos', {keyPath: 'id'});
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+        forget();
+      };
+      db.onclose = forget;
+      resolve(db);
+    };
+  });
+  function forget() {
+    if (connection === pending) connection = undefined;
+  }
+  connection = pending;
+  pending.catch(forget);
+  return pending;
+}
+
+export async function photoStore(action, value) {
+  if (!['getAll', 'clear', 'put'].includes(action)) throw new TypeError('Unknown photo operation');
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('photos', action === 'getAll' ? 'readonly' : 'readwrite');
+    const store = tx.objectStore('photos');
+    const request = action === 'put' ? store.put(value) : store[action]();
+    // A request can succeed and still be rolled back when the transaction commits.
+    tx.oncomplete = () => resolve(request.result);
+    tx.onabort = () => reject(tx.error || new Error('Photo transaction aborted'));
+    tx.onerror = event => reject(event.target.error || tx.error);
+  });
+}
+
 export const DEDUCTION_QUESTIONS=['clause','required','breach','loss'];
 export function inventoryStatus(photos){const items=photos.filter(p=>!p.moveout),missing=items.filter(p=>!String(p.note||'').trim()).length;return {total:items.length,missing,ready:items.length>0&&missing===0}}
 export function deductionGaps(d){return DEDUCTION_QUESTIONS.filter(q=>!String(d?.[q]??'').trim())}
-export function deductionSummary(list,deposit=0){const items=(list||[]).map(d=>({...d,amount:Math.max(0,Number(d.amount)||0),missing:deductionGaps(d)})),kept=items.reduce((n,d)=>n+d.amount,0);return {items,kept:Math.round(kept*100)/100,open:items.reduce((n,d)=>n+d.missing.length,0),recorded:items.filter(d=>d.inventory).length,overDeposit:deposit>0&&kept>deposit}}
+// The form uses S$0.01 increments. Sum and compare the same cents we display.
+function cents(value) {
+  const amount = Math.round(Number(value) * 100);
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : 0;
+}
+
+export function deductionSummary(list, deposit = 0) {
+  let total = 0;
+  const items = (list || []).map(d => {
+    const amount = cents(d.amount);
+    total += amount;
+    return {...d, amount: amount / 100, missing: deductionGaps(d)};
+  });
+  const limit = cents(deposit);
+  return {
+    items,
+    kept: total / 100,
+    open: items.reduce((n, d) => n + d.missing.length, 0),
+    recorded: items.filter(d => d.inventory).length,
+    overDeposit: limit > 0 && total > limit,
+  };
+}
